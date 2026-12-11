@@ -1,0 +1,187 @@
+name: VPods CI
+
+on:
+  pull_request:
+    branches: [vpods/hire]
+  merge_group:
+    branches: [vpods/hire]
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: vpods-ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Hire PR must change implementation files
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'cursor/')
+        run: |
+          set -euo pipefail
+          CHANGED="$(git diff --name-only HEAD^1 HEAD)"
+          printf '%s\n' "$CHANGED"
+          IMPL="$(printf '%s\n' "$CHANGED" | grep -vE '^(\.vpods/|\.cursor/)|(^|/)DESIGN_INTENT\.md$' | grep -v '^$' || true)"
+          if [ -z "$IMPL" ]; then
+            echo "::error::Hire PR changes only platform meta (.vpods/, .cursor/, DESIGN_INTENT.md). The hire must commit ticket files before this PR can merge."
+            exit 1
+          fi
+      - name: Hire PR must not bypass checks
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'cursor/')
+        run: |
+          set -euo pipefail
+          if git diff --name-only --diff-filter=DMR HEAD^1 HEAD | grep -qx '.github/workflows/vpods-ci.yml'; then
+            echo "::error::Hire PR edits .github/workflows/vpods-ci.yml. That workflow is platform-owned; fix the code so the existing checks pass."
+            exit 1
+          fi
+          ADDED="$(git diff --unified=0 HEAD^1 HEAD -- . ':!.vpods' ':!.cursor' ':!.github/workflows/vpods-ci.yml' | grep -E '^\+[^+]' || true)"
+          if printf '%s\n' "$ADDED" | grep -q 'NEXT_FONT_GOOGLE_MOCKED_RESPONSES'; then
+            echo "::error::Hire PR adds NEXT_FONT_GOOGLE_MOCKED_RESPONSES. Do not mock next/font; self-host fonts with next/font/local if the VM cannot reach Google Fonts."
+            exit 1
+          fi
+          WF_ADDED="$(git diff --unified=0 HEAD^1 HEAD -- .github/workflows | grep -E '^\+[^+]' || true)"
+          if printf '%s\n' "$WF_ADDED" | grep -qE 'continue-on-error:[[:space:]]*true'; then
+            echo "::error::Hire PR adds continue-on-error: true to a workflow. Fix the failing step instead of hiding it."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+
+  lint:
+    needs: [install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+      - name: lint
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; npm run lint --if-present
+
+  typecheck:
+    needs: [install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+      - name: typecheck
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; npm run typecheck --if-present
+
+  test:
+    needs: [install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+      - name: Install Playwright browsers
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if grep -q '"@playwright/test"' package.json; then npx playwright install --with-deps chromium; else echo "vpods-ci - no @playwright/test, browsers skipped"; fi
+      - name: test
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; npm test --if-present
+
+  build:
+    needs: [install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+      - name: build
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; npm run build --if-present
+
+  audit:
+    needs: [install]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi
+      - name: Runtime dependency audit
+        run: |
+          set -euo pipefail
+          npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/tip-audit.json" || true
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          mkdir -p "$RUNNER_TEMP/base-tree"
+          if [ -n "$BASE_SHA" ] && git archive "$BASE_SHA" package.json package-lock.json | tar -x -C "$RUNNER_TEMP/base-tree"; then
+            (cd "$RUNNER_TEMP/base-tree" && if [ ! -f package.json ]; then echo "vpods-ci: no package.json — Node job skipped"; exit 0; fi; if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci; else npm install; fi && npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/base-audit.json" || true)
+          else
+            echo "vpods-audit-new-only: base lockfile unavailable" > "$RUNNER_TEMP/base-audit.skip"
+          fi
+          echo "Y29uc3QgZnMgPSByZXF1aXJlKCJmcyIpOwpmdW5jdGlvbiB2cG9kc0F1ZGl0SWRzKHJhdykgewogIGxldCBkb2M7CiAgdHJ5IHsgZG9jID0gSlNPTi5wYXJzZShyYXcpOyB9IGNhdGNoIChlcnIpIHsgcmV0dXJuIFtdOyB9CiAgY29uc3Qgb3V0ID0gW107CiAgY29uc3QgdnVsbnMgPSBkb2MgJiYgZG9jLnZ1bG5lcmFiaWxpdGllcyA/IGRvYy52dWxuZXJhYmlsaXRpZXMgOiB7fTsKICBmb3IgKGNvbnN0IG5hbWUgb2YgT2JqZWN0LmtleXModnVsbnMpKSB7CiAgICBjb25zdCByb3cgPSB2dWxuc1tuYW1lXSB8fCB7fTsKICAgIGNvbnN0IHNldiA9IFN0cmluZyhyb3cuc2V2ZXJpdHkgfHwgIiIpLnRvTG93ZXJDYXNlKCk7CiAgICBpZiAoc2V2ICE9PSAiaGlnaCIgJiYgc2V2ICE9PSAiY3JpdGljYWwiKSBjb250aW51ZTsKICAgIGNvbnN0IHZpYSA9IEFycmF5LmlzQXJyYXkocm93LnZpYSkgPyByb3cudmlhIDogW107CiAgICBmb3IgKGNvbnN0IGl0ZW0gb2YgdmlhKSB7CiAgICAgIGlmICghaXRlbSB8fCB0eXBlb2YgaXRlbSAhPT0gIm9iamVjdCIpIGNvbnRpbnVlOwogICAgICBjb25zdCB1cmwgPSBTdHJpbmcoaXRlbS51cmwgfHwgIiIpOwogICAgICBjb25zdCBtYXRjaCA9IHVybC5tYXRjaCgvR0hTQS1bMC05YS16LV0rL2kpOwogICAgICBpZiAobWF0Y2gpIG91dC5wdXNoKG1hdGNoWzBdLnRvTG93ZXJDYXNlKCkpOwogICAgfQogIH0KICByZXR1cm4gb3V0Owp9CmNvbnN0IHRpcCA9IG5ldyBTZXQodnBvZHNBdWRpdElkcyhmcy5yZWFkRmlsZVN5bmMocHJvY2Vzcy5hcmd2WzJdLCAidXRmOCIpKSk7CmNvbnN0IGJhc2VQYXRoID0gcHJvY2Vzcy5hcmd2WzNdOwpjb25zdCBiYXNlID0gbmV3IFNldCgKICBiYXNlUGF0aCAmJiBmcy5leGlzdHNTeW5jKGJhc2VQYXRoKQogICAgPyB2cG9kc0F1ZGl0SWRzKGZzLnJlYWRGaWxlU3luYyhiYXNlUGF0aCwgInV0ZjgiKSkKICAgIDogW10KKTsKY29uc3Qgbm92ZWwgPSBbLi4udGlwXS5maWx0ZXIoKGlkKSA9PiAhYmFzZS5oYXMoaWQpKTsKaWYgKG5vdmVsLmxlbmd0aCkgewogIGNvbnNvbGUuZXJyb3IoInZwb2RzLWF1ZGl0LW5ldy1vbmx5OiBuZXcgaGlnaC9jcml0aWNhbCBhZHZpc29yaWVzOiAiICsgbm92ZWwuam9pbigiLCAiKSk7CiAgcHJvY2Vzcy5leGl0KDEpOwp9CmNvbnNvbGUubG9nKCJ2cG9kcy1hdWRpdC1uZXctb25seTogbm8gbmV3IGhpZ2gvY3JpdGljYWwgYWR2aXNvcmllcyIpOw==" | base64 -d > "$RUNNER_TEMP/vpods-audit-new-only.cjs"
+          if [ -f "$RUNNER_TEMP/base-audit.skip" ]; then
+            echo "vpods-audit-new-only: base audit unavailable — pre-existing debt waived"
+            exit 0
+          fi
+          node "$RUNNER_TEMP/vpods-audit-new-only.cjs" "$RUNNER_TEMP/tip-audit.json" "$RUNNER_TEMP/base-audit.json"
+      - name: Dev dependency audit
+        run: npm audit --audit-level=high || true
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz -C /usr/local/bin gitleaks
+      - name: Scan checkout
+        run: gitleaks detect --source . --redact --verbose --exit-code 1
+
+  swift-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift sources present?
+        id: swift
+        run: |
+          if git ls-files '*.swift' | grep -q .; then echo "has=true" >> "$GITHUB_OUTPUT"; else echo "has=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Swift format check (lint only — iOS build not verified)
+        if: steps.swift.outputs.has == 'true'
+        run: |
+          echo "vpods-ci: Swift files present. Lint/format only on ubuntu — iOS build not verified. No macos-latest runner."
+          # Placeholder: install swift-format when available on ubuntu image; never xcodebuild here.
+          find . -name '*.swift' -print | head -n 50
+      - name: No Swift sources
+        if: steps.swift.outputs.has != 'true'
+        run: |
+          echo "vpods-ci: no Swift sources — swift-lint skipped"
